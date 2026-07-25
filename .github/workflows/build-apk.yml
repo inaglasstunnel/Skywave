@@ -1,0 +1,73 @@
+name: Build Skywave APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+env:
+  ANDROID_NDK_HOME: ""
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out the project
+        uses: actions/checkout@v4
+        with:
+          path: project
+
+      - name: Install Java 21 (required by RAPT)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Install Ren'Py + Android SDK
+        uses: Ayowel/renpy-setup-action@v2.0.1
+        with:
+          action: install
+          install_dir: renpy
+          dlc: rapt
+          android_sdk: true
+          android_sdk_owner: "Skywave"
+
+      - name: Create signing key
+        run: |
+          keytool -genkeypair -v \
+            -keystore renpy/rapt/android.keystore \
+            -alias android \
+            -keyalg RSA -keysize 2048 -validity 20000 \
+            -storepass android -keypass android \
+            -dname "CN=Skywave, OU=Vernon, O=Skywave, L=Austin, ST=Texas, C=US"
+          cp renpy/rapt/android.keystore renpy/rapt/bundle.keystore
+          for f in renpy/rapt/project/local.properties renpy/rapt/project/bundle.properties; do
+            if [ -f "$f" ]; then
+              printf '\nkey.alias=android\nkey.store.password=android\nkey.alias.password=android\nkey.store=%s/renpy/rapt/android.keystore\n' "$GITHUB_WORKSPACE" >> "$f"
+            fi
+          done
+          ls -la renpy/rapt/*.keystore
+
+      - name: Build the APK
+        uses: Ayowel/renpy-setup-action@v2.0.1
+        with:
+          action: android_build
+          install_dir: renpy
+          build_type: apk
+          game: project
+          out_dir: target
+
+      - name: Collect the APK
+        run: |
+          mkdir -p out
+          find . -name '*.apk' -not -name 'app-release.apk' -exec cp {} out/ \;
+          if [ -z "$(ls -A out 2>/dev/null)" ]; then find . -name '*.apk' -exec cp {} out/ \; ; fi
+          ls -la out
+
+      - name: Upload the APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Skywave-apk
+          path: out/*.apk
+          if-no-files-found: warn
